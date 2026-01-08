@@ -170,5 +170,3 @@ function summarizeYoutubeWithAI(text) {
   }
 }
 
-
-これでいい？　paranoiaは一旦消した
