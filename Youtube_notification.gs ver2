@@ -1,0 +1,206 @@
+function sendImportantYoutubeVideos() {
+
+  const SEND_TO = 'xxxxxxxxxxx@gmail.com';
+
+  const CHANNELS = [
+    {
+      name: 'PIVOT 公式チャンネル',
+      rss: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC8yHePe_RgUBE-waRWy6olw'
+    },
+    {
+      name: 'ReHacQ−リハック−【公式】',
+      rss: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCG_oqDSlIYEspNpd2H4zWhw'
+    },
+    {
+      name: 'TBS CROSS DIG with Bloomberg',
+      rss: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCeCmAYh1ylwIsgGrmqaklzg'
+    },
+    {
+      name: 'BBC News（世界ニュース）',
+      rss: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC16niRr50-MSBwiO3YDb3RA'
+    },
+    {
+      name: 'CNN（米国・世界ニュース）',
+      rss: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCupvZG-5ko_eiXAupbDfxWw'
+    }
+  ];
+
+  const now = new Date();
+  const hour = now.getHours();
+
+  // ⛔ 23時〜3時は送らない
+  if (hour >= 23 || hour < 4) return;
+
+  const props = PropertiesService.getScriptProperties();
+  const lastChecked = props.getProperty('LAST_YT_CHECKED');
+  const lastTime = lastChecked ? new Date(lastChecked) : new Date(0);
+
+  let htmlBody = `
+  <div style="font-family:Arial, sans-serif; background:#f5f5f5; padding:24px;">
+    <h2 style="margin-bottom:16px;"> 新着YouTube動画</h2>
+  `;
+
+  let found = false;
+
+  CHANNELS.forEach(ch => {
+
+    const xml = UrlFetchApp.fetch(ch.rss).getContentText();
+    const doc = XmlService.parse(xml);
+    const root = doc.getRootElement();
+    const ns = root.getNamespace();
+    const entries = root.getChildren('entry', ns);
+
+    entries.forEach(entry => {
+
+      const published = new Date(entry.getChild('published', ns).getText());
+      if (published <= lastTime) return;
+
+      const title = entry.getChild('title', ns).getText();
+      const link = entry.getChild('link', ns).getAttribute('href').getValue();
+
+      const mediaNs = XmlService.getNamespace('http://search.yahoo.com/mrss/');
+      const description =
+        entry.getChild('group', mediaNs)
+             .getChild('description', mediaNs)
+             .getText();
+
+      const isImportant = isImportantYoutubeVideo(title, description);
+
+      htmlBody += `
+      <div style="
+        background:${isImportant ? '#FFF3B0' : '#FFF9C4'};
+        padding:16px;
+        margin-bottom:16px;
+        border-radius:12px;
+        box-shadow:0 2px 6px rgba(0,0,0,0.08);
+      ">
+        <div style="font-size:13px; color:#555;">
+           ${ch.name}
+        </div>
+
+        <div style="font-size:18px; font-weight:bold; margin:6px 0;">
+          ${title}
+        </div>
+      `;
+
+      if (isImportant) {
+        const summary = summarizeYoutubeWithAI(title + '\n' + description);
+        htmlBody += `
+        <div style="font-size:14px; margin-top:8px;">
+          <b>🧠 AI要約</b><br>
+          ${summary}
+        </div>
+        `;
+      } else {
+        htmlBody += `
+        <div style="font-size:13px; color:#777; margin-top:8px;">
+          （重要判定なし）
+        </div>
+        `;
+      }
+
+      htmlBody += `
+        <div style="margin-top:12px;">
+          <a href="${link}" target="_blank"
+            style="
+              display:inline-block;
+              padding:8px 14px;
+              background:#FFEB3B;
+              color:#000;
+              text-decoration:none;
+              border-radius:6px;
+              font-weight:bold;
+              font-size:14px;
+            ">
+            ▶ 動画を見る
+          </a>
+        </div>
+      </div>
+      `;
+
+      found = true;
+    });
+  });
+
+  htmlBody += '</div>';
+
+  if (found) {
+    GmailApp.sendEmail(
+      SEND_TO,
+      hour === 4 ? '【朝まとめ】YouTube新着動画' : 'YouTube新着動画通知',
+      'HTMLメール対応環境でご覧ください',
+      { htmlBody }
+    );
+  }
+
+  if (hour === 4 || (hour >= 5 && hour < 23)) {
+    props.setProperty('LAST_YT_CHECKED', now.toISOString());
+  }
+}
+
+/* ===== 重要度判定 ===== */
+function isImportantYoutubeVideo(title, description) {
+
+  const HF_API_KEY = 'hf_xxxxxxxxxxxxxxxx';
+  const url = 'https://router.huggingface.co/hf-inference/models/sshleifer/distilbart-cnn-12-6';
+
+  const prompt = `以下の動画が重要か判断してください。
+返答は Yes または No のみ。
+タイトル: ${title}
+説明: ${description}`;
+
+  const options = {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + HF_API_KEY },
+    payload: JSON.stringify({ inputs: prompt }),
+    muteHttpExceptions: true
+  };
+
+  const res = UrlFetchApp.fetch(url, options);
+  const raw = res.getContentText();
+  if (raw.startsWith('<')) return false;
+
+  try {
+    const data = JSON.parse(raw);
+    const text = data[0].summary_text || data[0].generated_text;
+    return text.toLowerCase().startsWith('yes');
+  } catch {
+    return false;
+  }
+}
+
+/* ===== AI要約 ===== */
+function summarizeYoutubeWithAI(text) {
+
+  const HF_API_KEY = 'hf_xxxxxxxxxxxxxxxxx
+  const url = 'https://router.huggingface.co/hf-inference/models/sshleifer/distilbart-cnn-12-6';
+
+  const payload = {
+    inputs: text,
+    parameters: {
+      max_length: 120,
+      min_length: 40,
+      do_sample: false
+    }
+  };
+
+  const options = {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + HF_API_KEY },
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true
+  };
+
+  const res = UrlFetchApp.fetch(url, options);
+  const raw = res.getContentText();
+  if (raw.startsWith('<')) return '（要約失敗）';
+
+  try {
+    const data = JSON.parse(raw);
+    return data[0]?.summary_text || '（要約失敗）';
+  } catch {
+    return '（要約失敗）';
+  }
+}
